@@ -1,0 +1,25 @@
+name: local_ai_chat
+description: A Flutter chat app with local AI using Ollama
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ollama_dart: ^0.2.0
+  sembast: ^3.7.1
+  sembast_web: ^2.4.0
+  path_provider: ^2.1.1
+  path: ^1.8.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
