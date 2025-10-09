@@ -1,10 +1,10 @@
 # 🤖 AI Chat App
 
-A modern Flutter web application for chatting with local AI models powered by **Ollama**. Features real-time streaming responses, persistent chat history, and a clean, intuitive interface.
+A modern Flutter application for chatting with local AI models powered by **Ollama**. Features real-time streaming responses, persistent chat history, smooth animations, and a clean, intuitive interface.
 
 ![Flutter](https://img.shields.io/badge/Flutter-3.0+-blue.svg)
 ![Dart](https://img.shields.io/badge/Dart-3.0+-blue.svg)
-![Platform](https://img.shields.io/badge/Platform-Web-green.svg)
+![Platform](https://img.shields.io/badge/Platform-Web%20%7C%20Mobile%20%7C%20Desktop-green.svg)
 
 ## ✨ Features
 
@@ -19,27 +19,42 @@ A modern Flutter web application for chatting with local AI models powered by **
 ### 📁 Session Management
 
 - **Multiple Chat Sessions** - Create and manage unlimited conversations
-- **Persistent Storage** - All chats saved locally using Sembast (IndexedDB for web)
+- **Persistent Storage** - All chats saved locally using Sembast
+  - Web: IndexedDB storage
+  - Mobile/Desktop: Local file-based database
 - **Auto-save** - Messages automatically saved in real-time
 - **Smart Titles** - Chat titles auto-generated from first message
 - **Session Switching** - Seamlessly switch between different conversations
 - **Delete Chats** - Remove unwanted conversations with confirmation
+- **Staggered Animations** - Smooth entrance animations for history items
 
 ### 🎨 User Interface
 
+- **Onboarding Screen** - Welcome tutorial for first-time users
 - **Splash Screen** - Professional branded loading screen
 - **Sidebar Navigation** - Easy access to all chat sessions
 - **Responsive Design** - Works on all screen sizes
 - **Material Design 3** - Modern, clean UI
 - **Visual Indicators** - Clear active chat highlighting
 - **Loading States** - Smooth loading indicators
+- **Smooth Animations** - Flutter Animate for polished UI transitions
+  - Fade-in effects for chat history items
+  - Slide animations with staggered timing
+  - Natural easing curves for professional feel
 
 ### 🔧 Technical Features
 
-- **Web-Optimized** - Built specifically for Chrome/web browsers
-- **IndexedDB Storage** - Fast, browser-based local storage
-- **Error Handling** - Graceful error messages and recovery
-- **Platform Detection** - Automatic web/mobile detection
+- **Cross-Platform Support** - Works on Web, Android, iOS, Windows, macOS, Linux
+- **Smart Database Layer** - Robust Sembast implementation
+  - Automatic platform detection (web vs native)
+  - Database health checks and validation
+  - Retry logic for failed operations
+  - Concurrent initialization protection
+- **IndexedDB Storage** (Web) - Fast, browser-based local storage
+- **File-based Storage** (Mobile/Desktop) - Persistent local database
+- **Enhanced Error Handling** - Comprehensive try-catch with logging
+- **Graceful Degradation** - Safe fallbacks for all operations
+- **Debug Logging** - Detailed console logs for troubleshooting
 - **Efficient Rendering** - Optimized for performance
 
 ## 🚀 Getting Started
@@ -58,14 +73,15 @@ A modern Flutter web application for chatting with local AI models powered by **
    - Install and run: `ollama serve`
    - Pull a model: `ollama pull gemma:2b`
 
-3. **Chrome Browser** - For web testing
+3. **Chrome Browser** - For web testing (or any modern browser)
+4. **Device/Emulator** - For mobile testing (optional)
 
 ### Installation
 
 1. **Clone the repository**
 
    ```bash
-   git clone <your-repo-url>
+   git clone https://github.com/muntasirhossain2003/Local_AI_Chatbot.git
    cd ai_chat_app
    ```
 
@@ -84,8 +100,29 @@ A modern Flutter web application for chatting with local AI models powered by **
    Default URL: `http://localhost:11434`
 
 4. **Run the app**
+
+   For Web:
+
    ```bash
    flutter run -d chrome
+   ```
+
+   For Mobile (Android):
+
+   ```bash
+   flutter run -d android
+   ```
+
+   For Mobile (iOS):
+
+   ```bash
+   flutter run -d ios
+   ```
+
+   For Desktop:
+
+   ```bash
+   flutter run -d windows  # or macos, or linux
    ```
 
 ## 📦 Dependencies
@@ -94,11 +131,13 @@ A modern Flutter web application for chatting with local AI models powered by **
 dependencies:
   flutter:
     sdk: flutter
-  ollama_dart: ^0.2.0 # Ollama API client
-  sembast: ^3.7.1 # NoSQL database
-  sembast_web: ^2.4.0 # Web support for Sembast
-  path_provider: ^2.1.1 # Path utilities
-  path: ^1.8.3 # Path manipulation
+  ollama_dart: ^0.2.0 # Ollama API client for AI models
+  sembast: ^3.7.1 # NoSQL database (includes IO support)
+  sembast_web: ^2.4.0 # Web-specific Sembast implementation
+  path_provider: ^2.1.1 # Get platform-specific directories
+  path: ^1.8.3 # Path manipulation utilities
+  flutter_animate: ^4.5.0 # Animation library for smooth UI transitions
+  http: latest # HTTP client for API requests
 ```
 
 ## 🏗️ Project Structure
@@ -210,24 +249,52 @@ flutter build web --base-href "/your-repo-name/"
 - **Error:** "Could not connect to Ollama"
 - **Solution:** Ensure Ollama is running: `ollama serve`
 - Check if accessible: `curl http://localhost:11434`
+- **Mobile Note:** Use your computer's IP address instead of `localhost`
 
 ### No Models Available
 
 - **Error:** Empty model dropdown
 - **Solution:** Pull at least one model: `ollama pull gemma:2b`
 - Restart the app after pulling models
+- Check Ollama is serving: `ollama list`
 
-### Database Issues
+### Database Issues (Sembast)
 
-- **Error:** "Error loading chat history"
-- **Solution:** Clear browser cache and IndexedDB
-- Chrome DevTools → Application → Storage → Clear site data
+- **Error:** "Error loading chat history" or "Database initialization failed"
+- **Solutions:**
+  - **Web:** Clear browser cache and IndexedDB
+    - Chrome DevTools → Application → Storage → Clear site data
+  - **Mobile/Desktop:** Clear app data or reinstall
+  - Check debug logs for specific error messages
+  - The app has automatic retry logic (3 attempts)
+- **Database Health Check:** Look for "Database initialized successfully" in logs
+
+### Platform-Specific Issues
+
+#### Web
+
+- Ensure you're using a modern browser (Chrome, Firefox, Edge)
+- Check browser console for errors (F12)
+
+#### Mobile (Android/iOS)
+
+- Ensure path_provider has proper permissions
+- Check app has storage permissions
+- For iOS, ensure minimum deployment target is met
+
+#### Desktop (Windows/macOS/Linux)
+
+- Ensure Flutter desktop support is enabled
+- Check file system permissions for database storage
 
 ### Asset Loading Issues
 
 - **Error:** "Failed to load asset"
-- **Solution:** Ensure logo file exists at `assets/images/ai_chatbot_logo.jpeg`
-- Run `flutter clean` and `flutter pub get`
+- **Solution:**
+  - Ensure logo file exists at `assets/images/ai_chatbot_logo.jpeg`
+  - Check `pubspec.yaml` has correct asset paths
+  - Run `flutter clean` and `flutter pub get`
+  - Rebuild the app
 
 ## 🎨 Customization
 
@@ -264,6 +331,16 @@ style: TextStyle(
 
 ## 📝 Features Roadmap
 
+### Completed ✅
+
+- [x] Cross-platform support (Web, Mobile, Desktop)
+- [x] Robust database layer with error handling
+- [x] Smooth animations for UI elements
+- [x] Onboarding screen for new users
+- [x] Staggered entrance animations for chat history
+
+### Planned 🚀
+
 - [ ] Export chat history to PDF/Text
 - [ ] Search within conversations
 - [ ] Markdown rendering option
@@ -272,6 +349,8 @@ style: TextStyle(
 - [ ] Dark mode theme
 - [ ] Chat sharing functionality
 - [ ] Image generation support
+- [ ] Code syntax highlighting
+- [ ] File attachment support
 
 ## 🤝 Contributing
 
@@ -287,11 +366,26 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 This project is open source and available under the [MIT License](LICENSE).
 
-## 🙏 Acknowledgments
+## 🎉 Recent Updates
+
+### v2.0 - Enhanced Stability & Animations
+
+- ✨ **Smooth Animations**: Added staggered fade-in and slide animations for chat history using Flutter Animate
+- � **Robust Database**: Complete rewrite of Sembast implementation with:
+  - Cross-platform support (Web, Mobile, Desktop)
+  - Database health checks and validation
+  - Automatic retry logic (up to 3 attempts)
+  - Comprehensive error handling
+  - Debug logging for troubleshooting
+- 📱 **True Multi-Platform**: Now works seamlessly on all platforms with platform-specific optimizations
+- 🛡️ **Enhanced Reliability**: Graceful error handling prevents crashes, returns safe defaults
+
+## �🙏 Acknowledgments
 
 - [Ollama](https://ollama.ai) - Local AI runtime
 - [Flutter](https://flutter.dev) - UI framework
 - [Sembast](https://pub.dev/packages/sembast) - NoSQL database
+- [Flutter Animate](https://pub.dev/packages/flutter_animate) - Animation library
 - [Material Design](https://material.io) - Design system
 
 ## 📧 Contact

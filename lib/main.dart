@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:http/http.dart' as http;
-import 'package:sembast/sembast.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
+import 'package:sembast/sembast_io.dart';
 import 'package:sembast_web/sembast_web.dart' as sembast_web;
 
 void main() async {
@@ -344,68 +346,147 @@ class ChatDatabase {
   ChatDatabase._internal();
 
   static Database? _database;
+  static bool _isInitializing = false;
   final _store = StoreRef<String, Map<String, dynamic>>('chat_sessions');
 
   Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
+    // If database exists and is not closed, return it
+    if (_database != null) {
+      try {
+        // Test if database is still valid by attempting a simple query
+        await _store.find(_database!);
+        return _database!;
+      } catch (e) {
+        debugPrint('Database validation failed, reinitializing: $e');
+        _database = null;
+      }
+    }
+
+    // Prevent multiple simultaneous initializations
+    if (_isInitializing) {
+      debugPrint('Database initialization already in progress, waiting...');
+      while (_isInitializing) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      if (_database != null) return _database!;
+    }
+
+    _isInitializing = true;
+    try {
+      _database = await _initDatabase();
+      return _database!;
+    } finally {
+      _isInitializing = false;
+    }
   }
 
   Future<Database> _initDatabase() async {
-    if (kIsWeb) {
-      // For web platform, use sembast_web
-      return await sembast_web.databaseFactoryWeb
-          .openDatabase('chat_database.db');
-    } else {
-      // For mobile/desktop platforms (not supported in web mode)
-      throw UnsupportedError(
-          'This app is configured for web only. For mobile support, add sembast_io import and path_provider implementation.');
+    try {
+      if (kIsWeb) {
+        // For web platform, use sembast_web
+        debugPrint('Initializing web database...');
+        final db = await sembast_web.databaseFactoryWeb
+            .openDatabase('chat_database.db');
+        debugPrint('Web database initialized successfully');
+        return db;
+      } else {
+        // For mobile/desktop platforms, use sembast with path_provider
+        debugPrint('Initializing mobile/desktop database...');
+        final appDir = await getApplicationDocumentsDirectory();
+        final dbPath = path.join(appDir.path, 'chat_database.db');
+        debugPrint('Database path: $dbPath');
+
+        // Use sembast_io databaseFactory for mobile/desktop
+        final db = await databaseFactoryIo.openDatabase(dbPath);
+        debugPrint('Mobile/desktop database initialized successfully');
+        return db;
+      }
+    } catch (e, stackTrace) {
+      debugPrint('Error initializing database: $e');
+      debugPrint('Stack trace: $stackTrace');
+      rethrow;
     }
   }
 
   // Save a chat session
   Future<void> saveChatSession(ChatSession session) async {
-    final db = await database;
-    await _store.record(session.id).put(db, session.toJson());
+    try {
+      final db = await database;
+      await _store.record(session.id).put(db, session.toJson());
+      debugPrint('Chat session saved: ${session.id}');
+    } catch (e) {
+      debugPrint('Error saving chat session: $e');
+      rethrow;
+    }
   }
 
   // Get all chat sessions
   Future<List<ChatSession>> getAllChatSessions() async {
-    final db = await database;
-    final snapshots = await _store.find(db);
+    try {
+      final db = await database;
+      final snapshots = await _store.find(db);
 
-    final sessions = snapshots
-        .map((snapshot) => ChatSession.fromJson(snapshot.value))
-        .toList();
+      final sessions = snapshots
+          .map((snapshot) {
+            try {
+              return ChatSession.fromJson(snapshot.value);
+            } catch (e) {
+              debugPrint('Error parsing chat session: $e');
+              return null;
+            }
+          })
+          .whereType<ChatSession>()
+          .toList();
 
-    // Sort by last updated date (newest first)
-    sessions.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
+      // Sort by last updated date (newest first)
+      sessions.sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
 
-    return sessions;
+      debugPrint('Loaded ${sessions.length} chat sessions');
+      return sessions;
+    } catch (e) {
+      debugPrint('Error getting all chat sessions: $e');
+      return [];
+    }
   }
 
   // Get a specific chat session
   Future<ChatSession?> getChatSession(String id) async {
-    final db = await database;
-    final snapshot = await _store.record(id).get(db);
+    try {
+      final db = await database;
+      final snapshot = await _store.record(id).get(db);
 
-    if (snapshot != null) {
-      return ChatSession.fromJson(snapshot);
+      if (snapshot != null) {
+        return ChatSession.fromJson(snapshot);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Error getting chat session $id: $e');
+      return null;
     }
-    return null;
   }
 
   // Delete a chat session
   Future<void> deleteChatSession(String id) async {
-    final db = await database;
-    await _store.record(id).delete(db);
+    try {
+      final db = await database;
+      await _store.record(id).delete(db);
+      debugPrint('Chat session deleted: $id');
+    } catch (e) {
+      debugPrint('Error deleting chat session: $e');
+      rethrow;
+    }
   }
 
   // Delete all chat sessions
   Future<void> deleteAllChatSessions() async {
-    final db = await database;
-    await _store.delete(db);
+    try {
+      final db = await database;
+      await _store.delete(db);
+      debugPrint('All chat sessions deleted');
+    } catch (e) {
+      debugPrint('Error deleting all chat sessions: $e');
+      rethrow;
+    }
   }
 
   // Update a chat session
@@ -417,18 +498,73 @@ class ChatDatabase {
   final _configStore = StoreRef<String, Object>('config');
 
   Future<void> setConfigBool(String key, bool value) async {
-    final db = await database;
-    await _configStore.record(key).put(db, value);
+    try {
+      final db = await database;
+      await _configStore.record(key).put(db, value);
+      debugPrint('Config saved: $key = $value');
+    } catch (e) {
+      debugPrint('Error setting config bool: $e');
+      rethrow;
+    }
   }
 
   Future<bool?> getConfigBool(String key) async {
-    final db = await database;
-    final value = await _configStore.record(key).get(db);
-    if (value == null) return null;
-    if (value is bool) return value;
-    // If stored as string for some reason
-    if (value is String) return value.toLowerCase() == 'true';
-    return null;
+    try {
+      final db = await database;
+      final value = await _configStore.record(key).get(db);
+      if (value == null) return null;
+      if (value is bool) return value;
+      // If stored as string for some reason
+      if (value is String) return value.toLowerCase() == 'true';
+      return null;
+    } catch (e) {
+      debugPrint('Error getting config bool: $e');
+      return null;
+    }
+  }
+
+  // Clear the database (useful for testing or reset)
+  Future<void> clearDatabase() async {
+    try {
+      _database = null;
+      debugPrint('Database reference cleared');
+    } catch (e) {
+      debugPrint('Error clearing database: $e');
+    }
+  }
+
+  // Check if database is healthy and accessible
+  Future<bool> isDatabaseHealthy() async {
+    try {
+      final db = await database;
+      // Try a simple read operation
+      await _configStore.record('health_check').get(db);
+      return true;
+    } catch (e) {
+      debugPrint('Database health check failed: $e');
+      return false;
+    }
+  }
+
+  // Initialize database with retry logic
+  Future<void> ensureInitialized() async {
+    int retries = 3;
+    while (retries > 0) {
+      try {
+        await database;
+        debugPrint('Database initialized successfully');
+        return;
+      } catch (e) {
+        retries--;
+        debugPrint('Database initialization failed, retries left: $retries');
+        if (retries > 0) {
+          await Future.delayed(Duration(milliseconds: 500));
+          _database = null; // Clear the failed database reference
+        } else {
+          rethrow;
+        }
+      }
+    }
   }
 }
 
