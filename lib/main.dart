@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:http/http.dart' as http;
 import 'package:sembast/sembast.dart';
 import 'package:sembast_web/sembast_web.dart' as sembast_web;
@@ -46,6 +47,22 @@ class _SplashScreenWrapperState extends State<SplashScreenWrapper> {
 
   _navigateToHome() async {
     await Future.delayed(const Duration(seconds: 3));
+    try {
+      final db = ChatDatabase();
+      final seen = await db.getConfigBool('seenOnboarding') ?? false;
+      if (!mounted) return;
+      if (!seen) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const OnboardingScreen()),
+        );
+        return;
+      }
+    } catch (e) {
+      // ignore and fallback to home
+      debugPrint('Error reading onboarding flag: $e');
+    }
+
     if (mounted) {
       Navigator.pushReplacement(
         context,
@@ -113,6 +130,167 @@ class _SplashScreenWrapperState extends State<SplashScreenWrapper> {
             const CircularProgressIndicator(
               valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Onboarding Screen
+class OnboardingScreen extends StatefulWidget {
+  const OnboardingScreen({super.key});
+
+  @override
+  State<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends State<OnboardingScreen> {
+  int _index = 0;
+  Timer? _autoTimer;
+
+  final List<String> _images = [
+    'assets/onBoardScreen Image/onLoading1.png',
+    'assets/onBoardScreen Image/onLoading2.png',
+    'assets/onBoardScreen Image/onLoading3.png',
+  ];
+
+  void _next() {
+    if (_index < _images.length - 1) {
+      setState(() {
+        _index++;
+      });
+    }
+  }
+
+  void _getStarted() async {
+    final db = ChatDatabase();
+    await db.setConfigBool('seenOnboarding', true);
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (context) => const ChatHomeScreen()),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+
+    // Auto advance every 2.5 seconds
+    _autoTimer = Timer.periodic(const Duration(milliseconds: 2500), (timer) {
+      if (!mounted) return;
+      if (_index >= _images.length - 1) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _index++;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Image.asset(
+                        _images[_index],
+                        fit: BoxFit.contain,
+                        errorBuilder: (c, e, st) => const Icon(
+                          Icons.image,
+                          size: 120,
+                          color: Colors.grey,
+                        ),
+                      )
+                          .animate(key: ValueKey(_index))
+                          .fadeIn(duration: 800.ms)
+                          .scale(begin: const Offset(0.8, 0.8)),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      _index == 0
+                          ? 'Welcome to AI Chat Assistant'
+                          : _index == 1
+                              ? 'Powered by Local AI Models'
+                              : 'Let\'s Get Started!',
+                      textAlign: TextAlign.center,
+                      style:
+                          Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                    )
+                        .animate(key: ValueKey('title_$_index'))
+                        .fadeIn(duration: 600.ms)
+                        .slideY(begin: 0.3),
+                    const SizedBox(height: 8),
+                    Text(
+                      _index == 0
+                          ? 'Your intelligent conversation partner'
+                          : _index == 1
+                              ? 'Fast, secure, and private'
+                              : 'Start chatting with AI now',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    )
+                        .animate(key: ValueKey('subtitle_$_index'))
+                        .fadeIn(duration: 600.ms, delay: 200.ms)
+                        .slideY(begin: 0.3),
+                  ],
+                ),
+              )
+                  .animate(key: ValueKey('content_$_index'))
+                  .fadeIn(duration: 1000.ms),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: Row(
+                children: [
+                  Row(
+                    children: List.generate(
+                      _images.length,
+                      (i) => Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        width: _index == i ? 18 : 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: _index == i ? Colors.blue : Colors.grey[400],
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ).animate(key: ValueKey('dot_$i')).scale(
+                          begin: const Offset(0.5, 0.5), duration: 300.ms),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (_index < _images.length - 1)
+                    ElevatedButton(
+                      onPressed: _next,
+                      child: const Text('Next'),
+                    ).animate().fadeIn(duration: 400.ms).slideX(begin: 0.5)
+                  else
+                    ElevatedButton(
+                      onPressed: _getStarted,
+                      child: const Text('Get Started'),
+                    ).animate().fadeIn(duration: 400.ms).slideX(begin: 0.5),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
           ],
         ),
       ),
@@ -233,6 +411,24 @@ class ChatDatabase {
   // Update a chat session
   Future<void> updateChatSession(ChatSession session) async {
     await saveChatSession(session); // Same as save, will overwrite
+  }
+
+  // Config store for app flags like onboarding
+  final _configStore = StoreRef<String, Object>('config');
+
+  Future<void> setConfigBool(String key, bool value) async {
+    final db = await database;
+    await _configStore.record(key).put(db, value);
+  }
+
+  Future<bool?> getConfigBool(String key) async {
+    final db = await database;
+    final value = await _configStore.record(key).get(db);
+    if (value == null) return null;
+    if (value is bool) return value;
+    // If stored as string for some reason
+    if (value is String) return value.toLowerCase() == 'true';
+    return null;
   }
 }
 
@@ -519,7 +715,19 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                           selected: isActive,
                           selectedTileColor: Colors.blue.withValues(alpha: 0.1),
                           onTap: () => _loadChat(chat),
-                        );
+                        )
+                            .animate()
+                            .fadeIn(
+                              delay: Duration(milliseconds: 50 * index),
+                              duration: const Duration(milliseconds: 400),
+                            )
+                            .slideX(
+                              begin: -0.2,
+                              end: 0,
+                              delay: Duration(milliseconds: 50 * index),
+                              duration: const Duration(milliseconds: 400),
+                              curve: Curves.easeOutCubic,
+                            );
                       },
                     ),
             ),
@@ -716,7 +924,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
+    Future.delayed(const Duration(milliseconds: 1000), () {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
@@ -844,7 +1052,18 @@ class _ChatScreenState extends State<ChatScreen> {
                       isStreaming: _isStreaming &&
                           index == _messages.length - 1 &&
                           !message.isUser,
-                    );
+                    )
+                        .animate(key: ValueKey('message_$index'))
+                        .fadeIn(
+                          duration: 400.ms,
+                          delay: (index * 100).ms,
+                        )
+                        .slideY(
+                          begin: 0.2,
+                          duration: 400.ms,
+                          delay: (index * 100).ms,
+                          curve: Curves.easeOut,
+                        );
                   },
                 ),
         ),
