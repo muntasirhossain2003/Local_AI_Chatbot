@@ -4,15 +4,105 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:sembast/sembast_io.dart';
 import 'package:sembast_web/sembast_web.dart' as sembast_web;
 
+// ============= State Notifiers =============
+
+// State notifier for managing chat history
+class ChatHistoryNotifier extends StateNotifier<AsyncValue<List<ChatSession>>> {
+  final ChatDatabase database;
+
+  ChatHistoryNotifier(this.database) : super(const AsyncValue.loading()) {
+    loadChatHistory();
+  }
+
+  Future<void> loadChatHistory() async {
+    state = const AsyncValue.loading();
+    state = await AsyncValue.guard(() async {
+      return await database.getAllChatSessions();
+    });
+  }
+
+  Future<void> addChat(ChatSession session) async {
+    await database.saveChatSession(session);
+    await loadChatHistory();
+  }
+
+  Future<void> updateChat(ChatSession session) async {
+    await database.updateChatSession(session);
+    await loadChatHistory();
+  }
+
+  Future<void> deleteChat(ChatSession session) async {
+    await database.deleteChatSession(session.id);
+    await loadChatHistory();
+  }
+}
+
+// Helper function to fetch available models
+Future<List<String>> _fetchAvailableModels() async {
+  try {
+    final response =
+        await http.get(Uri.parse('http://localhost:11434/api/tags'));
+    if (response.statusCode == 200) {
+      final data = json.decode(response.body);
+      final models = (data['models'] as List)
+          .map((model) => model['name'] as String)
+          .toList();
+      return models.isNotEmpty ? models : ['gemma:2b'];
+    }
+  } catch (e) {
+    debugPrint('Error fetching models: $e');
+  }
+  return ['gemma:2b'];
+}
+
+// ============= Riverpod Providers =============
+
+// Database Provider
+final chatDatabaseProvider = Provider<ChatDatabase>((ref) {
+  return ChatDatabase();
+});
+
+// Chat History Provider
+final chatHistoryProvider =
+    StateNotifierProvider<ChatHistoryNotifier, AsyncValue<List<ChatSession>>>(
+        (ref) {
+  final database = ref.watch(chatDatabaseProvider);
+  return ChatHistoryNotifier(database);
+});
+
+// Current Session Provider
+final currentSessionProvider = StateProvider<ChatSession?>((ref) => null);
+
+// Available Models Provider
+final availableModelsProvider =
+    FutureProvider.autoDispose<List<String>>((ref) async {
+  return await _fetchAvailableModels();
+});
+
+// Selected Model Provider
+final selectedModelProvider = StateProvider<String>((ref) => 'gemma:2b');
+
+// Loading State Provider
+final isLoadingProvider = StateProvider<bool>((ref) => false);
+
+// Streaming State Provider
+final isStreamingProvider = StateProvider<bool>((ref) => false);
+
+// Current Streaming Message Provider
+final currentStreamingMessageProvider = StateProvider<String>((ref) => '');
+
+// ============= End Providers =============
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MyApp());
+  runApp(const ProviderScope(child: MyApp()));
 }
 
 class MyApp extends StatelessWidget {
@@ -597,112 +687,103 @@ class Message {
 }
 
 // Main Chat Home Screen with Drawer
-class ChatHomeScreen extends StatefulWidget {
+class ChatHomeScreen extends ConsumerStatefulWidget {
   const ChatHomeScreen({super.key});
 
   @override
-  State<ChatHomeScreen> createState() => _ChatHomeScreenState();
+  ConsumerState<ChatHomeScreen> createState() => _ChatHomeScreenState();
 }
 
-class _ChatHomeScreenState extends State<ChatHomeScreen> {
-  List<ChatSession> _chatHistory = [];
-  ChatSession? _currentSession;
-  final ChatDatabase _database = ChatDatabase();
-  bool _isLoading = true;
+class _ChatHomeScreenState extends ConsumerState<ChatHomeScreen> {
+  bool _isInitialized = false;
 
   @override
   void initState() {
     super.initState();
-    _loadChatHistory();
   }
 
-  Future<void> _loadChatHistory() async {
-    setState(() => _isLoading = true);
-
-    try {
-      final sessions = await _database.getAllChatSessions();
-
-      setState(() {
-        _chatHistory = sessions;
-        if (_chatHistory.isNotEmpty) {
-          _currentSession = _chatHistory.first;
-        } else {
-          _createNewChat();
-        }
-        _isLoading = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Load chat history only once after dependencies are available
+    if (!_isInitialized) {
+      _isInitialized = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(chatHistoryProvider.notifier).loadChatHistory();
+        final chatHistory = ref.read(chatHistoryProvider);
+        chatHistory.whenData((sessions) {
+          if (sessions.isEmpty) {
+            _createNewChat();
+          } else {
+            ref.read(currentSessionProvider.notifier).state = sessions.first;
+          }
+        });
       });
-    } catch (e) {
-      debugPrint('Error loading chat history: $e');
-      setState(() => _isLoading = false);
-      _createNewChat();
     }
   }
 
   Future<void> _createNewChat() async {
+    final chatHistoryAsync = ref.read(chatHistoryProvider);
+    final chatHistory = chatHistoryAsync.value ?? [];
+
     final newSession = ChatSession(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      title: 'New Chat ${_chatHistory.length + 1}',
+      title: 'New Chat ${chatHistory.length + 1}',
       messages: [],
       createdAt: DateTime.now(),
       lastUpdated: DateTime.now(),
     );
 
     try {
-      await _database.saveChatSession(newSession);
-
-      setState(() {
-        _chatHistory.insert(0, newSession);
-        _currentSession = newSession;
-      });
+      await ref.read(chatHistoryProvider.notifier).addChat(newSession);
+      ref.read(currentSessionProvider.notifier).state = newSession;
     } catch (e) {
       debugPrint('Error creating new chat: $e');
     }
   }
 
   void _loadChat(ChatSession session) {
-    setState(() {
-      _currentSession = session;
-    });
+    ref.read(currentSessionProvider.notifier).state = session;
     Navigator.pop(context); // Close drawer
   }
 
   Future<void> _deleteChat(ChatSession session) async {
     try {
-      await _database.deleteChatSession(session.id);
+      await ref.read(chatHistoryProvider.notifier).deleteChat(session);
 
-      setState(() {
-        _chatHistory.remove(session);
-        if (_currentSession?.id == session.id) {
-          if (_chatHistory.isNotEmpty) {
-            _currentSession = _chatHistory.first;
-          } else {
-            _createNewChat();
-          }
+      final currentSession = ref.read(currentSessionProvider);
+      if (currentSession?.id == session.id) {
+        final chatHistoryAsync = ref.read(chatHistoryProvider);
+        final chatHistory = chatHistoryAsync.value ?? [];
+        if (chatHistory.isNotEmpty) {
+          ref.read(currentSessionProvider.notifier).state = chatHistory.first;
+        } else {
+          _createNewChat();
         }
-      });
+      }
     } catch (e) {
       debugPrint('Error deleting chat: $e');
     }
   }
 
   Future<void> _updateCurrentSession(List<Message> messages) async {
-    if (_currentSession != null) {
-      setState(() {
-        _currentSession!.messages = messages;
-        _currentSession!.lastUpdated = DateTime.now();
+    final currentSession = ref.read(currentSessionProvider);
+    if (currentSession != null) {
+      currentSession.messages = messages;
+      currentSession.lastUpdated = DateTime.now();
 
-        // Update title based on first user message
-        if (messages.isNotEmpty && messages.first.isUser) {
-          final firstMessage = messages.first.text;
-          _currentSession!.title = firstMessage.length > 30
-              ? '${firstMessage.substring(0, 30)}...'
-              : firstMessage;
-        }
-      });
+      // Update title based on first user message
+      if (messages.isNotEmpty && messages.first.isUser) {
+        final firstMessage = messages.first.text;
+        currentSession.title = firstMessage.length > 30
+            ? '${firstMessage.substring(0, 30)}...'
+            : firstMessage;
+      }
 
       // Save to database
       try {
-        await _database.updateChatSession(_currentSession!);
+        await ref.read(chatHistoryProvider.notifier).updateChat(currentSession);
+        ref.read(currentSessionProvider.notifier).state = currentSession;
       } catch (e) {
         debugPrint('Error updating chat session: $e');
       }
@@ -711,172 +792,180 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(
+    final chatHistoryAsync = ref.watch(chatHistoryProvider);
+    final currentSession = ref.watch(currentSessionProvider);
+
+    return chatHistoryAsync.when(
+      loading: () => const Scaffold(
         body: Center(
           child: CircularProgressIndicator(),
         ),
-      );
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_currentSession?.title ?? 'AI Chat'),
-        backgroundColor: Colors.blue,
-        foregroundColor: Colors.white,
       ),
-      drawer: Drawer(
-        child: Column(
-          children: [
-            DrawerHeader(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Colors.blue, Colors.lightBlueAccent],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.chat_bubble_outline,
-                    size: 60,
-                    color: Colors.white,
-                  ),
-                  SizedBox(height: 10),
-                  Text(
-                    'AI Chat Assistant',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.add, color: Colors.blue),
-              title: const Text(
-                'New Chat',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onTap: () {
-                _createNewChat();
-                Navigator.pop(context);
-              },
-            ),
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Row(
-                children: [
-                  const Icon(Icons.history, size: 20, color: Colors.grey),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Previous Chats',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey[700],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: _chatHistory.isEmpty
-                  ? Center(
-                      child: Text(
-                        'No previous chats',
-                        style: TextStyle(color: Colors.grey[500]),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: _chatHistory.length,
-                      itemBuilder: (context, index) {
-                        final chat = _chatHistory[index];
-                        final isActive = _currentSession?.id == chat.id;
-                        return ListTile(
-                          leading: Icon(
-                            Icons.chat,
-                            color: isActive ? Colors.blue : Colors.grey,
-                          ),
-                          title: Text(
-                            chat.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: isActive
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              color: isActive ? Colors.blue : Colors.black87,
-                            ),
-                          ),
-                          subtitle: Text(
-                            '${chat.messages.length} messages • ${_formatDate(chat.lastUpdated)}',
-                            style: TextStyle(
-                                fontSize: 12, color: Colors.grey[600]),
-                          ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline, size: 20),
-                            onPressed: () {
-                              showDialog(
-                                context: context,
-                                builder: (context) => AlertDialog(
-                                  title: const Text('Delete Chat'),
-                                  content: const Text(
-                                      'Are you sure you want to delete this chat?'),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(context),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () {
-                                        _deleteChat(chat);
-                                        Navigator.pop(context);
-                                      },
-                                      child: const Text(
-                                        'Delete',
-                                        style: TextStyle(color: Colors.red),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                          selected: isActive,
-                          selectedTileColor: Colors.blue.withValues(alpha: 0.1),
-                          onTap: () => _loadChat(chat),
-                        )
-                            .animate()
-                            .fadeIn(
-                              delay: Duration(milliseconds: 50 * index),
-                              duration: const Duration(milliseconds: 400),
-                            )
-                            .slideX(
-                              begin: -0.2,
-                              end: 0,
-                              delay: Duration(milliseconds: 50 * index),
-                              duration: const Duration(milliseconds: 400),
-                              curve: Curves.easeOutCubic,
-                            );
-                      },
-                    ),
-            ),
-          ],
+      error: (error, stack) => Scaffold(
+        body: Center(
+          child: Text('Error loading chat history: $error'),
         ),
       ),
-      body: _currentSession == null
-          ? const Center(child: CircularProgressIndicator())
-          : ChatScreen(
-              key: ValueKey(_currentSession!.id),
-              initialMessages: _currentSession!.messages,
-              onMessagesChanged: _updateCurrentSession,
-            ),
+      data: (chatHistory) => Scaffold(
+        appBar: AppBar(
+          title: Text(currentSession?.title ?? 'AI Chat'),
+          backgroundColor: Colors.blue,
+          foregroundColor: Colors.white,
+        ),
+        drawer: Drawer(
+          child: Column(
+            children: [
+              DrawerHeader(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.blue, Colors.lightBlueAccent],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.chat_bubble_outline,
+                      size: 60,
+                      color: Colors.white,
+                    ),
+                    SizedBox(height: 10),
+                    Text(
+                      'AI Chat Assistant',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add, color: Colors.blue),
+                title: const Text(
+                  'New Chat',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                onTap: () {
+                  _createNewChat();
+                  Navigator.pop(context);
+                },
+              ),
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Row(
+                  children: [
+                    const Icon(Icons.history, size: 20, color: Colors.grey),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Previous Chats',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.grey[700],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: chatHistory.isEmpty
+                    ? Center(
+                        child: Text(
+                          'No previous chats',
+                          style: TextStyle(color: Colors.grey[500]),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: chatHistory.length,
+                        itemBuilder: (context, index) {
+                          final chat = chatHistory[index];
+                          final isActive = currentSession?.id == chat.id;
+                          return ListTile(
+                            leading: Icon(
+                              Icons.chat,
+                              color: isActive ? Colors.blue : Colors.grey,
+                            ),
+                            title: Text(
+                              chat.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: isActive
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                                color: isActive ? Colors.blue : Colors.black87,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${chat.messages.length} messages • ${_formatDate(chat.lastUpdated)}',
+                              style: TextStyle(
+                                  fontSize: 12, color: Colors.grey[600]),
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: () {
+                                showDialog(
+                                  context: context,
+                                  builder: (context) => AlertDialog(
+                                    title: const Text('Delete Chat'),
+                                    content: const Text(
+                                        'Are you sure you want to delete this chat?'),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(context),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      TextButton(
+                                        onPressed: () {
+                                          _deleteChat(chat);
+                                          Navigator.pop(context);
+                                        },
+                                        child: const Text(
+                                          'Delete',
+                                          style: TextStyle(color: Colors.red),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            selected: isActive,
+                            selectedTileColor:
+                                Colors.blue.withValues(alpha: 0.1),
+                            onTap: () => _loadChat(chat),
+                          )
+                              .animate()
+                              .fadeIn(
+                                delay: Duration(milliseconds: 50 * index),
+                                duration: const Duration(milliseconds: 400),
+                              )
+                              .slideX(
+                                begin: -0.2,
+                                end: 0,
+                                delay: Duration(milliseconds: 50 * index),
+                                duration: const Duration(milliseconds: 400),
+                                curve: Curves.easeOutCubic,
+                              );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+        body: currentSession == null
+            ? const Center(child: CircularProgressIndicator())
+            : ChatScreen(
+                key: ValueKey(currentSession.id),
+                initialMessages: currentSession.messages,
+                onMessagesChanged: _updateCurrentSession,
+              ),
+      ),
     );
   }
 
@@ -896,7 +985,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   }
 }
 
-class ChatScreen extends StatefulWidget {
+class ChatScreen extends ConsumerStatefulWidget {
   final List<Message> initialMessages;
   final Function(List<Message>) onMessagesChanged;
 
@@ -907,44 +996,38 @@ class ChatScreen extends StatefulWidget {
   });
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   late List<Message> _messages;
 
   final String _baseUrl = 'http://localhost:11434';
-  bool _isLoading = false;
-  bool _isStreaming = false;
-  String _selectedModel = 'gemma:2b';
-  List<String> _availableModels = ['gemma:2b'];
-  String _currentStreamingMessage = '';
+
+  bool _isInitialized = false;
 
   @override
   void initState() {
     super.initState();
     _messages = List.from(widget.initialMessages);
-    _loadAvailableModels();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Load available models only once after dependencies are available
+    if (!_isInitialized) {
+      _isInitialized = true;
+      _loadAvailableModels();
+    }
   }
 
   Future<void> _loadAvailableModels() async {
     try {
-      final response = await http.get(
-        Uri.parse('$_baseUrl/api/tags'),
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        setState(() {
-          _availableModels =
-              (data['models'] as List).map((m) => m['name'] as String).toList();
-          if (_availableModels.isNotEmpty) {
-            _selectedModel = _availableModels[0];
-          }
-        });
-      }
+      // Refresh the available models provider
+      ref.invalidate(availableModelsProvider);
     } catch (e) {
       debugPrint('Error loading models: $e');
       _showError('Could not connect to Ollama. Make sure it\'s running!');
@@ -954,16 +1037,20 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _sendMessage(String text) async {
     if (text.trim().isEmpty) return;
 
+    final selectedModel = ref.read(selectedModelProvider);
+
     setState(() {
       _messages.add(Message(
         text: text,
         isUser: true,
         timestamp: DateTime.now(),
       ));
-      _isLoading = true;
-      _isStreaming = true;
-      _currentStreamingMessage = '';
     });
+
+    ref.read(isLoadingProvider.notifier).state = true;
+    ref.read(isStreamingProvider.notifier).state = true;
+    ref.read(currentStreamingMessageProvider.notifier).state = '';
+
     widget.onMessagesChanged(_messages);
 
     _controller.clear();
@@ -987,7 +1074,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode({
-        'model': _selectedModel,
+        'model': selectedModel,
         'prompt': text,
         'stream': true,
       });
@@ -1002,11 +1089,14 @@ class _ChatScreenState extends State<ChatScreen> {
             final json = jsonDecode(line);
 
             if (json['response'] != null) {
+              final currentMsg = ref.read(currentStreamingMessageProvider);
+              final newMsg = currentMsg + (json['response'] as String);
+              ref.read(currentStreamingMessageProvider.notifier).state = newMsg;
+
               setState(() {
-                _currentStreamingMessage += json['response'] as String;
                 if (_messages.isNotEmpty && !_messages.last.isUser) {
                   _messages[_messages.length - 1] = Message(
-                    text: _currentStreamingMessage,
+                    text: newMsg,
                     isUser: false,
                     timestamp: DateTime.now(),
                   );
@@ -1017,11 +1107,9 @@ class _ChatScreenState extends State<ChatScreen> {
             }
 
             if (json['done'] == true) {
-              setState(() {
-                _isLoading = false;
-                _isStreaming = false;
-                _currentStreamingMessage = '';
-              });
+              ref.read(isLoadingProvider.notifier).state = false;
+              ref.read(isStreamingProvider.notifier).state = false;
+              ref.read(currentStreamingMessageProvider.notifier).state = '';
               widget.onMessagesChanged(_messages);
               break;
             }
@@ -1037,9 +1125,9 @@ class _ChatScreenState extends State<ChatScreen> {
             _messages.last.text.isEmpty) {
           _messages.removeLast();
         }
-        _isLoading = false;
-        _isStreaming = false;
       });
+      ref.read(isLoadingProvider.notifier).state = false;
+      ref.read(isStreamingProvider.notifier).state = false;
       widget.onMessagesChanged(_messages);
       _showError('Error: $e\n\nMake sure Ollama is running!');
     }
@@ -1052,9 +1140,9 @@ class _ChatScreenState extends State<ChatScreen> {
         isUser: false,
         timestamp: DateTime.now(),
       ));
-      _isLoading = false;
-      _isStreaming = false;
     });
+    ref.read(isLoadingProvider.notifier).state = false;
+    ref.read(isStreamingProvider.notifier).state = false;
     widget.onMessagesChanged(_messages);
     _scrollToBottom();
   }
@@ -1073,6 +1161,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final availableModelsAsync = ref.watch(availableModelsProvider);
+    final selectedModel = ref.watch(selectedModelProvider);
+    final isLoading = ref.watch(isLoadingProvider);
+    final isStreaming = ref.watch(isStreamingProvider);
+
     return Column(
       children: [
         // Toolbar for model selection
@@ -1087,26 +1180,29 @@ class _ChatScreenState extends State<ChatScreen> {
               const Text('Model: ',
                   style: TextStyle(fontWeight: FontWeight.bold)),
               Expanded(
-                child: DropdownButton<String>(
-                  value: _availableModels.contains(_selectedModel)
-                      ? _selectedModel
-                      : (_availableModels.isNotEmpty
-                          ? _availableModels[0]
-                          : 'gemma:2b'),
-                  isExpanded: true,
-                  items: _availableModels.map((String model) {
-                    return DropdownMenuItem<String>(
-                      value: model,
-                      child: Text(model),
-                    );
-                  }).toList(),
-                  onChanged: (String? newValue) {
-                    if (newValue != null) {
-                      setState(() {
-                        _selectedModel = newValue;
-                      });
-                    }
-                  },
+                child: availableModelsAsync.when(
+                  data: (availableModels) => DropdownButton<String>(
+                    value: availableModels.contains(selectedModel)
+                        ? selectedModel
+                        : (availableModels.isNotEmpty
+                            ? availableModels[0]
+                            : 'gemma:2b'),
+                    isExpanded: true,
+                    items: availableModels.map((String model) {
+                      return DropdownMenuItem<String>(
+                        value: model,
+                        child: Text(model),
+                      );
+                    }).toList(),
+                    onChanged: (String? newValue) {
+                      if (newValue != null) {
+                        ref.read(selectedModelProvider.notifier).state =
+                            newValue;
+                      }
+                    },
+                  ),
+                  loading: () => const Text('Loading models...'),
+                  error: (err, stack) => Text('Error: $err'),
                 ),
               ),
               IconButton(
@@ -1160,7 +1256,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           size: 64, color: Colors.grey[400]),
                       const SizedBox(height: 16),
                       Text(
-                        'Start a conversation with $_selectedModel',
+                        'Start a conversation with $selectedModel',
                         style: TextStyle(
                           fontSize: 18,
                           color: Colors.grey[600],
@@ -1185,7 +1281,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     final message = _messages[index];
                     return MessageBubble(
                       message: message,
-                      isStreaming: _isStreaming &&
+                      isStreaming: isStreaming &&
                           index == _messages.length - 1 &&
                           !message.isUser,
                     )
@@ -1203,7 +1299,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   },
                 ),
         ),
-        if (_isLoading)
+        if (isLoading)
           Padding(
             padding: const EdgeInsets.all(8.0),
             child: Row(
@@ -1216,7 +1312,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  _isStreaming ? 'Streaming...' : 'Thinking...',
+                  isStreaming ? 'Streaming...' : 'Thinking...',
                   style: TextStyle(color: Colors.grey[600]),
                 ),
               ],
@@ -1250,7 +1346,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   onSubmitted: _sendMessage,
-                  enabled: !_isLoading,
+                  enabled: !isLoading,
                   maxLines: null,
                 ),
               ),
@@ -1258,7 +1354,7 @@ class _ChatScreenState extends State<ChatScreen> {
               IconButton(
                 icon: const Icon(Icons.send),
                 onPressed:
-                    _isLoading ? null : () => _sendMessage(_controller.text),
+                    isLoading ? null : () => _sendMessage(_controller.text),
                 color: Colors.blue,
                 iconSize: 28,
               ),
